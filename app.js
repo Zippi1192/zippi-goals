@@ -1,7 +1,7 @@
 'use strict';
 
 const APP_ID='2026-goals';
-const APP_VERSION='0.4.2';
+const APP_VERSION='0.4.3';
 const BACKUP_VERSION=2;
 const DB_NAME='2026GoalsDB';
 const DB_VERSION=4;
@@ -580,14 +580,24 @@ function renderMonthly(){
 }
 function circled(n){const xs=['','①','②','③','④','⑤','⑥','⑦','⑧','⑨','⑩','⑪','⑫','⑬','⑭','⑮','⑯','⑰','⑱','⑲','⑳'];return xs[n]||String(n);}
 function previousOutputMetric(g,mi){if(mi<=0)return null;const prev=metricForOutput(g,mi-1);return prev?.unavailable?null:prev;}
-function outputDelta(g,mi,m){const p=previousOutputMetric(g,mi);if(!p||!Number.isFinite(+m.current)||!Number.isFinite(+p.current))return '';
-  const d=+m.current-+p.current;if(Math.abs(d)<.001)return '';
-  if(['count','one','checklist'].includes(g.kind))return ` (${d>0?'+':''}${Number.isInteger(d)?d:d.toFixed(1)})`;
-  if(g.kind==='lower')return d<0?` (${Math.abs(d).toFixed(Number.isInteger(d)?0:1)}改善)`:` (+${d.toFixed(Number.isInteger(d)?0:1)})`;
-  if(g.kind==='range')return ` (${d>0?'+':''}${d.toFixed(1)}${g.unit||''})`;
-  if(['habit','escape'].includes(g.kind))return ` (${d>0?'+':''}${d.toFixed(0)}pt)`;
-  return '';
+function fmtSigned(n,decimals=0){const digits=decimals===0&&Math.abs(n)<1?1:decimals;const z=Math.abs(n)<0.00001?0:n;return `${z>0?'+':''}${z.toFixed(digits)}`;}
+function outputDeltaInfo(g,mi,m){
+  const p=previousOutputMetric(g,mi);
+  if(!p)return {text:'比較なし',tone:'muted',comparable:false,changed:false};
+  if(!goalAchieved(g,p,mi-1)&&goalAchieved(g,m,mi))return {text:'NEW達成',tone:'good',comparable:true,changed:true};
+  if(['status'].includes(g.kind))return p.current===m.current?{text:'変化なし',tone:'muted',comparable:true,changed:false}:{text:'状態更新',tone:'neutral',comparable:true,changed:true};
+  if(!Number.isFinite(+m.current)||!Number.isFinite(+p.current)||m.current===null||p.current===null)return {text:'比較なし',tone:'muted',comparable:false,changed:false};
+  const delta=+m.current-+p.current;
+  if(Math.abs(delta)<.00001)return {text:'±0',tone:'muted',comparable:true,changed:false};
+  let text='',tone='neutral';
+  if(['count','one','checklist'].includes(g.kind)){text=`${fmtSigned(delta)}${g.unit||'件'}`;tone=delta>0?'good':'bad';}
+  else if(g.kind==='lower'){text=`${fmtSigned(delta,Number.isInteger(delta)?0:1)}${g.unit||'打'}`;tone=delta<0?'good':'bad';}
+  else if(g.kind==='range'){text=`${fmtSigned(delta,1)}${g.unit||'kg'}`;tone='neutral';}
+  else if(['habit','escape','manual'].includes(g.kind)){text=`${fmtSigned(delta,1)}pt`;tone=delta>0?'good':'bad';}
+  else text=fmtSigned(delta,1);
+  return {text,tone,comparable:true,changed:true};
 }
+function outputDelta(g,mi,m){const d=outputDeltaInfo(g,mi,m);return d.changed?` (${d.text})`:'';}
 function monthlyText(mi=+document.getElementById('summaryMonth').value){
   const achieved=outputAchievedCount(mi);let s=`${YEAR}年 ${mi+1}月まで 進捗
 現状クリア ${achieved}/${GOALS.length} 🎊
@@ -603,26 +613,151 @@ function monthlyText(mi=+document.getElementById('summaryMonth').value){
 ${memo}
 `;return s;
 }
-function renderStory(){return storyMode==='full'?renderStoryFull():renderStoryHighlight();}
+function setStoryCanvas(w=1080,h=1920){
+  const c=document.getElementById('storyCanvas');if(!c)return null;
+  if(c.width!==w)c.width=w;if(c.height!==h)c.height=h;
+  document.querySelector('.story-wrap')?.classList.toggle('compact-preview',storyMode==='compact');
+  return c.getContext('2d');
+}
+function renderStory(){
+  if(!hasConfig())return;
+  if(storyMode==='compact')return renderStoryCompact();
+  if(storyMode==='full')return renderStoryFull();
+  return renderStoryHighlight();
+}
+function drawMeasuredText(ctx,text,x,y,maxWidth,align='left'){
+  ctx.save();ctx.textAlign=align;const raw=String(text??'');
+  const desired=Math.max(0,ctx.measureText(raw).width);
+  if(desired>maxWidth&&desired>0){ctx.translate(x,y);ctx.scale(maxWidth/desired,1);ctx.fillText(raw,0,0);}
+  else ctx.fillText(raw,x,y);
+  ctx.restore();
+}
+function drawDeltaBadge(ctx,text,x,y,tone,scale=1){
+  const colors={good:['#def7eb','#08734c'],bad:['#ffeded','#b3414f'],neutral:['#e9f0ff','#315eea'],muted:['#eef1f5','#68748b']};
+  const [bg,fg]=colors[tone]||colors.muted;
+  const w=142*scale,h=42*scale;
+  ctx.fillStyle=bg;rounded(ctx,x,y,w,h,14*scale);ctx.fill();
+  ctx.fillStyle=fg;ctx.textAlign='center';ctx.font=`800 ${21*scale}px -apple-system,BlinkMacSystemFont,sans-serif`;
+  drawMeasuredText(ctx,text,x+w/2,y+h*.68,w-10*scale,'center');ctx.textAlign='left';
+}
 function renderStoryFull(){
-  const c=document.getElementById('storyCanvas');if(!c||!hasConfig())return;const ctx=c.getContext('2d'),mi=+document.getElementById('summaryMonth').value;ctx.clearRect(0,0,1080,1920);
-  const grad=ctx.createLinearGradient(0,0,0,1920);grad.addColorStop(0,'#315eea');grad.addColorStop(.45,'#6d7e99');grad.addColorStop(1,'#4e5140');ctx.fillStyle=grad;ctx.fillRect(0,0,1080,1920);
-  let listY=385;if(storyImage){cover(ctx,storyImage,0,0,1080,470);const shade=ctx.createLinearGradient(0,160,0,500);shade.addColorStop(0,'rgba(0,0,0,0)');shade.addColorStop(1,'rgba(0,0,0,.38)');ctx.fillStyle=shade;ctx.fillRect(0,120,1080,400);listY=440;}
-  ctx.fillStyle='rgba(255,255,255,.96)';rounded(ctx,92,70,896,155,40);ctx.fill();ctx.fillStyle='#1d315e';ctx.textAlign='center';ctx.font='800 56px -apple-system,sans-serif';ctx.fillText(`${mi+1}月まで 進捗`,540,140);ctx.font='800 34px -apple-system,sans-serif';ctx.fillStyle='#315eea';ctx.fillText(`現状クリア ${outputAchievedCount(mi)} / ${GOALS.length}`,540,190);ctx.textAlign='left';
-  const rowH=62,gap=5,x=48,w=984;GOALS.forEach((g,i)=>{const m=metricForOutput(g,mi),ok=goalAchieved(g,m,mi),b=bonusForOutput(g,mi),yy=listY+i*(rowH+gap);ctx.fillStyle='rgba(255,255,255,.94)';rounded(ctx,x,yy,w,rowH,18);ctx.fill();ctx.fillStyle=ok?'#16855f':'#315eea';ctx.font='800 24px -apple-system,sans-serif';ctx.fillText(String(g.id).padStart(2,'0'),x+18,yy+38);ctx.fillStyle='#27344d';ctx.font='700 22px -apple-system,sans-serif';ctx.fillText(shortText(g.shortTitle||g.title,20),x+65,yy+38);ctx.textAlign='right';ctx.fillStyle=ok?'#16855f':'#52698e';ctx.font='800 21px -apple-system,sans-serif';const bonusTxt=b.total?` ★${b.done}/${b.total}`:'';ctx.fillText(shortText(`${m.text}${bonusTxt}`,22),x+w-18,yy+38);ctx.textAlign='left';});
-  const memo=state.monthMemos[mi]||state.snapshots?.[snapshotKey(mi)]?.memo;if(memo){ctx.fillStyle='rgba(23,32,57,.88)';rounded(ctx,60,1810,960,78,22);ctx.fill();ctx.fillStyle='#fff';ctx.font='700 24px -apple-system,sans-serif';wrapText(ctx,memo,92,1842,890,31,2);}ctx.textAlign='center';ctx.fillStyle='rgba(255,255,255,.85)';ctx.font='20px -apple-system,sans-serif';ctx.fillText(`${YEAR} GOALS · ${mi+1}月まで`,540,1908);ctx.textAlign='left';
+  const ctx=setStoryCanvas(),mi=+document.getElementById('summaryMonth').value;
+  const gradient=ctx.createLinearGradient(0,0,1080,1920);gradient.addColorStop(0,'#274ed3');gradient.addColorStop(1,'#232f57');ctx.fillStyle=gradient;ctx.fillRect(0,0,1080,1920);
+  ctx.fillStyle='rgba(255,255,255,.13)';rounded(ctx,45,38,990,192,35);ctx.fill();
+  ctx.textAlign='left';ctx.fillStyle='#fff';ctx.font='900 64px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillText(`${YEAR} · ${mi+1}月まで`,75,115);
+  ctx.font='800 40px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillText('20 GOALS  PROGRESS',78,184);
+  ctx.textAlign='right';ctx.font='900 59px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillText(`${outputAchievedCount(mi)}/${GOALS.length}`,1000,174);ctx.textAlign='left';
+  const y0=258,h=70,gap=7;
+  GOALS.forEach((g,i)=>{
+    const m=metricForOutput(g,mi),ok=!m.unavailable&&goalAchieved(g,m,mi),d=outputDeltaInfo(g,mi,m),yy=y0+i*(h+gap);
+    ctx.fillStyle='#fff';rounded(ctx,45,yy,990,h,15);ctx.fill();
+    ctx.fillStyle=ok?'#15966b':'#4268d4';ctx.font='900 31px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillText(String(g.id).padStart(2,'0'),65,yy+46);
+    ctx.fillStyle='#1f2e49';ctx.font='750 28px -apple-system,BlinkMacSystemFont,sans-serif';drawMeasuredText(ctx,g.shortTitle||g.title,132,yy+45,390);
+    ctx.fillStyle=ok?'#087c59':'#2f405e';ctx.font='800 26px -apple-system,BlinkMacSystemFont,sans-serif';drawMeasuredText(ctx,m.text||'－',766,yy+45,220,'right');
+    drawDeltaBadge(ctx,d.text,848,yy+14,d.tone,.99);
+  });
+  ctx.fillStyle='rgba(255,255,255,.89)';ctx.font='600 25px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillText('前月末比  ·  ＋作品数 / ±pt / NEW達成',65,1857);
+  ctx.textAlign='right';ctx.fillText(`${mi+1}月末時点`,1013,1857);ctx.textAlign='left';
+}
+function storyRows(mi){return GOALS.map(g=>({g,m:metricForOutput(g,mi),p:previousOutputMetric(g,mi)})).map(x=>({...x,delta:outputDeltaInfo(x.g,mi,x.m)}));}
+function storySelections(mi){
+  const rows=storyRows(mi),chosen=[];
+  const add=r=>{if(r&&!chosen.some(x=>x.g.id===r.g.id)&&chosen.length<7)chosen.push(r);};
+  const fresh=rows.filter(r=>r.delta.text==='NEW達成');fresh.forEach(add);
+  rows.filter(r=>r.delta.changed&&r.delta.tone==='good'&&!['habit','status'].includes(r.g.kind))
+    .sort((a,b)=>(b.m.pct||0)-(a.m.pct||0)).forEach(add);
+  rows.filter(r=>!goalAchieved(r.g,r.m,mi)&&!['habit','status','range'].includes(r.g.kind))
+    .sort((a,b)=>(b.m.pct||0)-(a.m.pct||0)).forEach(add);
+  rows.filter(r=>!goalAchieved(r.g,r.m,mi)&&r.g.kind==='habit').forEach(add);
+  rows.forEach(add);
+  return chosen;
+}
+function renderStoryCompact(){
+  const mi=+document.getElementById('summaryMonth').value,rows=storySelections(mi),w=1020;
+  const hasHabits=Object.keys(DAILY).length>0;
+  const h=208+rows.length*101+(hasHabits?122:0)+32;
+  const ctx=setStoryCanvas(w,h);
+  ctx.clearRect(0,0,w,h); // Truly transparent outside the cards
+  ctx.fillStyle='rgba(255,255,255,.98)';rounded(ctx,9,9,w-18,162,34);ctx.fill();
+  ctx.fillStyle='#263a67';ctx.font='900 44px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillText(`${mi+1}月までの進捗`,40,75);
+  ctx.fillStyle='#375fec';ctx.font='900 42px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillText(`${outputAchievedCount(mi)} / ${GOALS.length} CLEAR`,40,137);
+  ctx.textAlign='right';ctx.fillStyle='#8792ae';ctx.font='750 24px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillText(`${YEAR} GOALS`,978,136);ctx.textAlign='left';
+  rows.forEach((r,i)=>{
+    const yy=187+i*101;
+    ctx.fillStyle='rgba(255,255,255,.98)';rounded(ctx,9,yy,w-18,91,19);ctx.fill();
+    ctx.fillStyle='#315eea';ctx.font='900 27px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillText(String(r.g.id).padStart(2,'0'),29,yy+54);
+    ctx.fillStyle='#1b2b46';ctx.font='800 35px -apple-system,BlinkMacSystemFont,sans-serif';drawMeasuredText(ctx,r.g.shortTitle||r.g.title,94,yy+57,455);
+    ctx.fillStyle='#223b64';ctx.font='900 30px -apple-system,BlinkMacSystemFont,sans-serif';drawMeasuredText(ctx,r.m.text||'－',830,yy+56,250,'right');
+    drawDeltaBadge(ctx,r.delta.text,842,yy+24,r.delta.tone,.97);
+  });
+  if(hasHabits){
+    const yy=190+rows.length*101;
+    ctx.fillStyle='rgba(255,255,255,.98)';rounded(ctx,9,yy,w-18,107,23);ctx.fill();
+    ctx.fillStyle='#263a67';ctx.font='850 26px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillText('習慣  年間率',33,yy+38);
+    const hs=Object.entries(DAILY).map(([key,x])=>({x,g:GOALS.find(g=>g.kind==='habit'&&g.habit===key)}));
+    hs.forEach(({x,g},i)=>{
+      if(!g)return;const m=metricForOutput(g,mi),d=outputDeltaInfo(g,mi,m),xx=285+i*239;
+      ctx.font='800 27px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillStyle='#253553';ctx.fillText(`${x.emoji||'✓'} ${Number.isFinite(+m.current)?Math.round(+m.current):'-'}%`,xx,yy+51);
+      ctx.font='700 20px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillStyle=d.tone==='good'?'#08734c':d.tone==='bad'?'#b3414f':'#7a8294';ctx.fillText(d.changed?d.text:'',xx+23,yy+83);
+    });
+  }
 }
 function renderStoryHighlight(){
-  const c=document.getElementById('storyCanvas');if(!c||!hasConfig())return;const ctx=c.getContext('2d'),mi=+document.getElementById('summaryMonth').value;ctx.clearRect(0,0,1080,1920);
-  const grad=ctx.createLinearGradient(0,0,1080,1920);grad.addColorStop(0,'#315eea');grad.addColorStop(.55,'#556b98');grad.addColorStop(1,'#3f493f');ctx.fillStyle=grad;ctx.fillRect(0,0,1080,1920);
-  if(storyImage){cover(ctx,storyImage,0,0,1080,720);const shade=ctx.createLinearGradient(0,160,0,760);shade.addColorStop(0,'rgba(10,20,40,.04)');shade.addColorStop(1,'rgba(20,28,50,.70)');ctx.fillStyle=shade;ctx.fillRect(0,0,1080,760);} 
-  ctx.fillStyle='rgba(255,255,255,.96)';rounded(ctx,64,70,952,210,42);ctx.fill();ctx.textAlign='center';ctx.fillStyle='#1d315e';ctx.font='900 68px -apple-system,sans-serif';ctx.fillText(`${mi+1}月まで 進捗`,540,154);ctx.fillStyle='#315eea';ctx.font='900 40px -apple-system,sans-serif';ctx.fillText(`${outputAchievedCount(mi)} / ${GOALS.length} CLEAR 🎊`,540,220);ctx.textAlign='left';
-  const nowRows=GOALS.map(g=>({g,m:metricForOutput(g,mi),prev:previousOutputMetric(g,mi)}));const newly=nowRows.filter(x=>goalAchieved(x.g,x.m,mi)&&x.prev&&!goalAchieved(x.g,x.prev,mi-1)).slice(0,2);const near=nowRows.filter(x=>!goalAchieved(x.g,x.m,mi)&&!['habit','status','range'].includes(x.g.kind)).sort((a,b)=>b.m.pct-a.m.pct).slice(0,3);
-  let y=storyImage?760:350;const panel=(title,rows,accent)=>{if(!rows.length)return;ctx.fillStyle='rgba(255,255,255,.94)';rounded(ctx,60,y,960,100+rows.length*88,30);ctx.fill();ctx.fillStyle=accent;ctx.font='900 30px -apple-system,sans-serif';ctx.fillText(title,92,y+48);rows.forEach((x,i)=>{const yy=y+92+i*88;ctx.fillStyle='#25324c';ctx.font='800 29px -apple-system,sans-serif';ctx.fillText(`${EVENT_TYPES[x.g.eventType]?.emoji||'🎯'} ${shortText(x.g.shortTitle||x.g.title,18)}`,94,yy+20);ctx.textAlign='right';ctx.fillStyle=accent;ctx.font='900 29px -apple-system,sans-serif';ctx.fillText(shortText(x.m.text,18),986,yy+20);ctx.textAlign='left';});y+=124+rows.length*88;};
-  panel('🎊 今月の達成',newly,'#16855f');panel('🔥 あと少し',near,'#b87417');
-  const habits=Object.entries(DAILY).map(([key,x])=>({x,a:monthHabitAggregate(key,mi)}));ctx.fillStyle='rgba(255,255,255,.94)';rounded(ctx,60,y,960,260,30);ctx.fill();ctx.fillStyle='#315eea';ctx.font='900 30px -apple-system,sans-serif';ctx.fillText('📈 今月の習慣',92,y+48);habits.forEach(({x,a},i)=>{const yy=y+98+i*52;ctx.fillStyle='#27344d';ctx.font='800 26px -apple-system,sans-serif';ctx.fillText(`${x.emoji||'✓'} ${x.label}`,94,yy);ctx.textAlign='right';ctx.fillStyle=a.rate>=57?'#16855f':'#52698e';ctx.font='900 28px -apple-system,sans-serif';ctx.fillText(`${a.success}/${a.total||0}  ${a.total?Math.round(a.rate):0}%`,986,yy);ctx.textAlign='left';});y+=290;
-  const memo=state.monthMemos[mi]||state.snapshots?.[snapshotKey(mi)]?.memo;if(memo&&y<1750){ctx.fillStyle='rgba(23,32,57,.88)';rounded(ctx,60,y,960,120,28);ctx.fill();ctx.fillStyle='#fff';ctx.font='700 25px -apple-system,sans-serif';wrapText(ctx,memo,92,y+48,890,34,2);}
-  ctx.textAlign='center';ctx.fillStyle='rgba(255,255,255,.88)';ctx.font='22px -apple-system,sans-serif';ctx.fillText(`${YEAR} GOALS · ${mi+1}月まで`,540,1888);ctx.textAlign='left';
+  const ctx=setStoryCanvas(),mi=+document.getElementById('summaryMonth').value;
+  const grad=ctx.createLinearGradient(0,0,1080,1920);grad.addColorStop(0,'#315eea');grad.addColorStop(.65,'#536aa4');grad.addColorStop(1,'#364a50');ctx.fillStyle=grad;ctx.fillRect(0,0,1080,1920);
+  if(storyImage){cover(ctx,storyImage,0,0,1080,620);const shade=ctx.createLinearGradient(0,100,0,660);shade.addColorStop(0,'rgba(8,18,48,.08)');shade.addColorStop(1,'rgba(8,18,48,.76)');ctx.fillStyle=shade;ctx.fillRect(0,0,1080,660);}
+  ctx.fillStyle='rgba(255,255,255,.97)';rounded(ctx,55,60,970,210,35);ctx.fill();ctx.fillStyle='#26395e';ctx.textAlign='center';ctx.font='900 65px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillText(`${mi+1}月までの進捗`,540,145);ctx.fillStyle='#315eea';ctx.font='900 51px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillText(`${outputAchievedCount(mi)} / ${GOALS.length} CLEAR`,540,222);ctx.textAlign='left';
+  const rows=storyRows(mi),newly=rows.filter(r=>r.delta.text==='NEW達成').slice(0,2);
+  const advances=rows.filter(r=>r.delta.changed&&r.delta.tone==='good'&&r.delta.text!=='NEW達成'&&!['habit','status'].includes(r.g.kind)).slice(0,storyImage?2:3);
+  const showcased=new Set([...newly,...advances].map(r=>r.g.id));
+  const near=rows.filter(r=>!showcased.has(r.g.id)&&!goalAchieved(r.g,r.m,mi)&&!['habit','status','range'].includes(r.g.kind)&&(r.m.pct||0)>=50).sort((a,b)=>(b.m.pct||0)-(a.m.pct||0)).slice(0,storyImage?1:3);
+  let y=storyImage?620:315;
+  function panel(title,items,accent){
+    if(!items.length)return;const ph=100+items.length*96;
+    ctx.fillStyle='rgba(255,255,255,.97)';rounded(ctx,55,y,970,ph,26);ctx.fill();ctx.fillStyle=accent;ctx.font='900 34px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillText(title,85,y+50);
+    items.forEach((r,i)=>{const ty=y+116+i*95;
+      ctx.fillStyle='#22334f';ctx.font='850 30px -apple-system,BlinkMacSystemFont,sans-serif';drawMeasuredText(ctx,r.g.shortTitle||r.g.title,85,ty,410);
+      ctx.textAlign='right';ctx.fillStyle='#22334f';drawMeasuredText(ctx,r.m.text,825,ty,265,'right');ctx.textAlign='left';
+      drawDeltaBadge(ctx,r.delta.text,852,ty-31,r.delta.tone,1.05);
+    });y+=ph+22;
+  }
+  panel('🎊 新たに達成',newly,'#16885f');
+  panel('📈 今月の前進',advances,'#315eea');
+  panel('🔥 あと少し',near.slice(0,y>1100?2:3),'#ab701b');
+  const habits=Object.entries(DAILY).map(([key,x])=>({x,a:monthHabitAggregate(key,mi)}));
+  if(y+245<1870){
+    ctx.fillStyle='rgba(255,255,255,.97)';rounded(ctx,55,y,970,242,25);ctx.fill();ctx.fillStyle='#315eea';ctx.font='900 32px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillText('今月の習慣',87,y+50);
+    habits.forEach(({x,a},i)=>{const yy=y+104+i*49;ctx.font='800 29px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillStyle='#253453';ctx.fillText(`${x.emoji||'✓'} ${x.label}`,87,yy);ctx.textAlign='right';ctx.fillText(`${a.success}/${a.total||0}  ${a.total?Math.round(a.rate):0}%`,989,yy);ctx.textAlign='left';});y+=264;
+  }
+  const memo=state.monthMemos[mi]||state.snapshots?.[snapshotKey(mi)]?.memo;
+  if(memo&&y+114<1805){ctx.fillStyle='rgba(12,22,50,.8)';rounded(ctx,55,y,970,108,25);ctx.fill();ctx.fillStyle='#fff';ctx.font='700 25px -apple-system,BlinkMacSystemFont,sans-serif';wrapText(ctx,memo,87,y+45,900,33,2);}
+  ctx.textAlign='center';ctx.fillStyle='#fff';ctx.font='750 25px -apple-system,BlinkMacSystemFont,sans-serif';ctx.fillText(`${YEAR} GOALS · ${mi+1}月末まで`,540,1882);ctx.textAlign='left';
+}
+function pngFileForStory(){
+  renderStory();const canvas=document.getElementById('storyCanvas');
+  // Synchronous conversion is intentional: Safari requires a direct tap to show the share sheet.
+  const data=canvas.toDataURL('image/png');const raw=atob(data.split(',')[1]),bytes=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+  const month=String(+document.getElementById('summaryMonth').value+1).padStart(2,'0');
+  return new File([bytes],`2026-goals-${YEAR}-${month}-${storyMode}.png`,{type:'image/png'});
+}
+let pngPreviewUrl=null;
+function openPngPreview(file){
+  if(pngPreviewUrl){URL.revokeObjectURL(pngPreviewUrl);pngPreviewUrl=null;}
+  pngPreviewUrl=URL.createObjectURL(file);
+  openSheet(`<div class="sheet-title"><div><h2>PNG画像を保存</h2><span class="badge">${esc(file.name)}</span></div><button class="sheet-close" data-close>×</button></div><div class="install-note">画像を長押しして「写真に保存」などを選んでください。うまくいかない場合は下の「ファイルとして開く」もお試しください。</div><div style="background:repeating-conic-gradient(#edf1f8 0% 25%,#ffffff 0% 50%) 50%/30px 30px;padding:10px;border-radius:18px;margin:10px 0"><img src="${pngPreviewUrl}" alt="出力した進捗画像" style="width:100%;max-height:50vh;object-fit:contain;display:block"></div><div class="actions"><a class="primary blue" style="display:block;text-align:center;text-decoration:none" href="${pngPreviewUrl}" download="${esc(file.name)}">ファイルとして開く・保存</a></div>`);
+}
+async function exportStory(action='save'){
+  let file;
+  try{file=pngFileForStory();}catch(err){toast('PNG生成に失敗しました。写真を外して再試行してください');return;}
+  if(action==='preview'){openPngPreview(file);return;}
+  try{
+    if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]}))){
+      await navigator.share({files:[file],title:'2026 GOALS'});
+      return; // Actual save destination is selected by the user in the iOS share sheet.
+    }
+  }catch(err){if(err?.name==='AbortError')return;}
+  openPngPreview(file);
 }
 function rounded(ctx,x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
 function cover(ctx,img,x,y,w,h){const ir=img.width/img.height,br=w/h;let sw,sh,sx,sy;if(ir>br){sh=img.height;sw=sh*br;sx=(img.width-sw)/2;sy=0;}else{sw=img.width;sh=sw/br;sx=0;sy=(img.height-sh)/2;}ctx.drawImage(img,sx,sy,sw,sh,x,y,w,h);}
@@ -675,8 +810,9 @@ function bindUi(){
   document.getElementById('markPublishedBtn').onclick=async()=>{const mi=+document.getElementById('summaryMonth').value,t=EVENT_TYPES.publish;if(!t)return;const title=`${mi+1}月まで進捗を公表`;const exists=state.events.some(e=>e.type==='publish'&&e.title===title);if(exists){toast('この月は公表済みです');return;}state.events.push({id:uuid(),type:'publish',goalId:t.goalId,date:isoLocal(nowForYear()),title,createdAt:new Date().toISOString()});await saveState(`${mi+1}月分を公表済みにしました`);renderAll();};
   document.querySelectorAll('[data-story-mode]').forEach(b=>b.onclick=()=>{storyMode=b.dataset.storyMode;document.querySelectorAll('[data-story-mode]').forEach(x=>x.classList.toggle('active',x===b));renderStory();});
   document.getElementById('refreshStoryBtn').onclick=renderStory;document.getElementById('storyPhoto').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{const img=new Image();img.onload=()=>{storyImage=img;renderStory();};img.src=r.result;};r.readAsDataURL(f);};
-  document.getElementById('downloadStoryBtn').onclick=()=>{renderStory();const a=document.createElement('a');a.href=document.getElementById('storyCanvas').toDataURL('image/png');a.download=`2026-goals-${storyMode}-${String(+document.getElementById('summaryMonth').value+1).padStart(2,'0')}.png`;a.click();};
-  document.getElementById('shareStoryBtn').onclick=async()=>{renderStory();const c=document.getElementById('storyCanvas');c.toBlob(async blob=>{const file=new File([blob],`2026-goals-${storyMode}.png`,{type:'image/png'});if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:'2026 GOALS'});}catch(e){}}else toast('共有非対応です。PNG保存を使ってください');},'image/png');};
+  document.getElementById('downloadStoryBtn').onclick=()=>exportStory('save');
+  document.getElementById('shareStoryBtn').onclick=()=>exportStory('share');
+  document.getElementById('previewPngBtn').onclick=()=>exportStory('preview');
   document.getElementById('setupImportBtn').onclick=()=>document.getElementById('setupFile').click();document.getElementById('setupRestoreBtn').onclick=()=>document.getElementById('restoreFile').click();
   document.getElementById('setupFile').onchange=async e=>{const f=e.target.files[0];if(f)await handleImportFile(f,{initial:!hasConfig()});e.target.value='';};
   document.getElementById('restoreFile').onchange=async e=>{const f=e.target.files[0];if(f)await handleImportFile(f,{initial:!hasConfig()});e.target.value='';};
