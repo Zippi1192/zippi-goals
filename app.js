@@ -1,7 +1,7 @@
 'use strict';
 
 const APP_ID='2026-goals';
-const APP_VERSION='0.4.3';
+const APP_VERSION='0.4.4';
 const BACKUP_VERSION=2;
 const DB_NAME='2026GoalsDB';
 const DB_VERSION=4;
@@ -20,7 +20,7 @@ let QUICK_TYPES=[];
 let calCursor=new Date(2026,new Date().getFullYear()===2026?new Date().getMonth():0,1);
 let selectedDate='';
 let storyImage=null;
-let storyMode='highlight';
+let storyMode='square';
 let swRegistration=null;
 let waitingWorker=null;
 let controllerReloading=false;
@@ -621,6 +621,7 @@ function setStoryCanvas(w=1080,h=1920){
 }
 function renderStory(){
   if(!hasConfig())return;
+  if(storyMode==='square')return renderStorySquare();
   if(storyMode==='compact')return renderStoryCompact();
   if(storyMode==='full')return renderStoryFull();
   return renderStoryHighlight();
@@ -672,6 +673,88 @@ function storySelections(mi){
   rows.forEach(add);
   return chosen;
 }
+// Square SNS graphic: self-contained 1080x1080 visual to place above
+// Instagram's native, horizontally written Story caption. No photo is embedded.
+// Never read the live goals here: always use the selected month cutoff metrics.
+function renderStorySquare(){
+  const mi=+document.getElementById('summaryMonth').value;
+  const ctx=setStoryCanvas(1080,1080);
+  const W=1080,H=1080,rows=storyRows(mi);
+  const bg=ctx.createLinearGradient(0,0,W,H);
+  bg.addColorStop(0,'#2161c2');bg.addColorStop(.56,'#287bd1');bg.addColorStop(1,'#135bba');
+  ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='rgba(255,255,255,.05)';ctx.beginPath();ctx.arc(990,10,260,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.06)';ctx.beginPath();ctx.arc(90,1075,230,0,Math.PI*2);ctx.fill();
+  // Header uses large type, while table labels are kept short only in this image.
+  ctx.fillStyle='#fff';ctx.textAlign='left';ctx.font='900 51px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';
+  drawMeasuredText(ctx,`${mi+1}月末の進捗`,33,71,680);
+  ctx.font='800 22px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';
+  ctx.fillStyle='rgba(255,255,255,.86)';ctx.fillText(`${YEAR} GOALS  /  MONTHLY PROGRESS`,36,108);
+  ctx.fillStyle='rgba(255,255,255,.97)';rounded(ctx,793,26,253,88,27);ctx.fill();
+  ctx.fillStyle='#20417e';ctx.font='900 54px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';
+  drawMeasuredText(ctx,`${outputAchievedCount(mi)} / ${GOALS.length}`,822,83,194);
+  ctx.font='850 16px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';ctx.textAlign='right';ctx.fillText('CLEAR',1023,102);ctx.textAlign='left';
+
+  // 20-goal ledger on the left; 20 lines always fit in a square.
+  ctx.fillStyle='#f4f8ff';rounded(ctx,19,143,653,864,25);ctx.fill();
+  const startY=161,rowH=39.5;
+  rows.forEach(({g,m,delta},i)=>{
+    const y=startY+i*41.1;
+    ctx.fillStyle=i%2===0?'#fff':'#f9fbff';rounded(ctx,29,y,633,rowH,9);ctx.fill();
+    ctx.fillStyle=i%2===0?'#e7eefa':'#e0e8f6';ctx.fillRect(35,y+rowH-1,618,.65);
+    ctx.fillStyle=goalAchieved(g,m,mi)?'#14845f':'#3266a6';
+    ctx.font='900 21px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';ctx.fillText(String(g.id).padStart(2,'0'),41,y+27);
+    ctx.fillStyle='#21304a';ctx.font='800 22px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';
+    drawMeasuredText(ctx,g.shortTitle||g.title,88,y+27,238);
+    ctx.fillStyle=goalAchieved(g,m,mi)?'#087c59':'#253650';ctx.font='850 20px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';
+    drawMeasuredText(ctx,m.text||'－',508,y+27,170,'right');
+    drawDeltaBadge(ctx,delta.text,527,y+7,delta.tone,.87);
+  });
+
+  // Right: clear count, three habits, and up to four factual month-over-month advances.
+  const x=686,w=374;
+  ctx.fillStyle='#fff';rounded(ctx,x,143,w,210,24);ctx.fill();
+  ctx.fillStyle='#315a95';ctx.font='850 25px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';ctx.fillText('今月のサマリー',x+26,188);
+  ctx.fillStyle='#173b79';ctx.textAlign='center';ctx.font='900 89px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';
+  ctx.fillText(`${outputAchievedCount(mi)} / ${GOALS.length}`,x+w/2,293);
+  ctx.fillStyle='#4877ba';ctx.font='900 22px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';ctx.fillText('C L E A R',x+w/2,327);ctx.textAlign='left';
+
+  ctx.fillStyle='#fff';rounded(ctx,x,369,w,239,24);ctx.fill();
+  ctx.fillStyle='#2b568f';ctx.font='850 24px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';ctx.fillText('習慣  (年間進捗)',x+22,408);
+  const habitGoals=Object.entries(DAILY).map(([key,v])=>({label:v.label||key,goal:GOALS.find(g=>g.kind==='habit'&&g.habit===key)})).filter(x=>x.goal).slice(0,3);
+  habitGoals.forEach(({label,goal},i)=>{
+    const m=metricForOutput(goal,mi),d=outputDeltaInfo(goal,mi,m),yy=453+i*53;
+    if(i){ctx.fillStyle='#e2eaf5';ctx.fillRect(x+20,yy-32,w-40,1);}
+    ctx.fillStyle='#284162';ctx.font='800 20px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';
+    drawMeasuredText(ctx,label,x+22,yy,150);
+    ctx.fillStyle='#173b79';ctx.font='900 23px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';
+    ctx.textAlign='right';ctx.fillText(`${Math.round(Number(m.current)||0)}%`,x+237,yy);ctx.textAlign='left';
+    drawDeltaBadge(ctx,d.text,x+254,yy-26,d.tone,.66);
+  });
+
+  ctx.fillStyle='#fff';rounded(ctx,x,624,w,383,24);ctx.fill();
+  ctx.fillStyle='#28568d';ctx.font='900 25px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';ctx.fillText('★ 今月の前進',x+22,669);
+  // NEW achievements first, then objectively improved metrics. No invented highlights.
+  const advance=rows.filter(r=>r.delta.changed&&r.delta.tone==='good'&&!['habit','status','range'].includes(r.g.kind))
+    .sort((a,b)=>Number(b.delta.text==='NEW達成')-Number(a.delta.text==='NEW達成')||a.g.id-b.g.id).slice(0,5);
+  if(!advance.length){
+    ctx.fillStyle='#75849b';ctx.font='650 21px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';
+    wrapText(ctx,'比較できる今月の前進はまだありません',x+22,735,w-44,30,2);
+  }
+  advance.forEach(({g,m,delta},i)=>{
+    const yy=721+i*56;
+    if(i){ctx.fillStyle='#e5ebf4';ctx.fillRect(x+22,yy-24,w-44,1);}
+    ctx.fillStyle='#149767';ctx.beginPath();ctx.arc(x+35,yy-6,7,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#263c5b';ctx.font='800 20px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';
+    drawMeasuredText(ctx,g.shortTitle||g.title,x+54,yy,175);
+    ctx.fillStyle=delta.tone==='good'?'#08774f':'#304765';ctx.font='850 19px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';
+    drawMeasuredText(ctx,delta.text,x+w-24,yy,117,'right');
+  });
+  ctx.fillStyle='rgba(255,255,255,.85)';ctx.font='700 18px -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif';
+  ctx.fillText('前月末比  ·  作品数 / ±pt / NEW達成',30,1041);
+  ctx.textAlign='right';ctx.fillText(`${YEAR}.${String(mi+1).padStart(2,'0')} 月末時点`,1050,1041);ctx.textAlign='left';
+}
+
 function renderStoryCompact(){
   const mi=+document.getElementById('summaryMonth').value,rows=storySelections(mi),w=1020;
   const hasHabits=Object.keys(DAILY).length>0;
@@ -808,7 +891,7 @@ function bindUi(){
   document.getElementById('copyMonthlyBtn').onclick=async()=>{const text=monthlyText();try{await navigator.clipboard.writeText(text);toast('月次テキストをコピーしました');}catch(e){prompt('コピーしてください',text);}};
   document.getElementById('openTextBtn').onclick=()=>{const text=monthlyText();openSheet(`<div class="sheet-title"><div><h2>出力テキスト全文</h2><span class="badge">コピー可</span></div><button class="sheet-close" data-close>×</button></div><textarea class="output-preview" style="min-height:62vh" readonly>${esc(text)}</textarea><button class="primary blue" id="copyFullTextBtn">全文をコピー</button>`);document.getElementById('copyFullTextBtn').onclick=async()=>{try{await navigator.clipboard.writeText(text);toast('全文をコピーしました');}catch(e){prompt('コピーしてください',text);}};};
   document.getElementById('markPublishedBtn').onclick=async()=>{const mi=+document.getElementById('summaryMonth').value,t=EVENT_TYPES.publish;if(!t)return;const title=`${mi+1}月まで進捗を公表`;const exists=state.events.some(e=>e.type==='publish'&&e.title===title);if(exists){toast('この月は公表済みです');return;}state.events.push({id:uuid(),type:'publish',goalId:t.goalId,date:isoLocal(nowForYear()),title,createdAt:new Date().toISOString()});await saveState(`${mi+1}月分を公表済みにしました`);renderAll();};
-  document.querySelectorAll('[data-story-mode]').forEach(b=>b.onclick=()=>{storyMode=b.dataset.storyMode;document.querySelectorAll('[data-story-mode]').forEach(x=>x.classList.toggle('active',x===b));renderStory();});
+  document.querySelectorAll('[data-story-mode]').forEach(b=>b.onclick=()=>{storyMode=b.dataset.storyMode;document.querySelectorAll('[data-story-mode]').forEach(x=>x.classList.toggle('active',x===b));const hint=document.getElementById('storyModeHint');if(hint)hint.textContent=storyMode==='square'?'正方形1080×1080。ストーリーの上側に貼って、下側にInstagramの横書きコメントを入れられます。':storyMode==='compact'?'背景透過。自分の写真に進捗カードを重ねるレイアウトです。':'縦長1080×1920。画像1枚として投稿するレイアウトです。';renderStory();});
   document.getElementById('refreshStoryBtn').onclick=renderStory;document.getElementById('storyPhoto').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{const img=new Image();img.onload=()=>{storyImage=img;renderStory();};img.src=r.result;};r.readAsDataURL(f);};
   document.getElementById('downloadStoryBtn').onclick=()=>exportStory('save');
   document.getElementById('shareStoryBtn').onclick=()=>exportStory('share');
