@@ -1,7 +1,7 @@
 'use strict';
 
 const APP_ID='2026-goals';
-const APP_VERSION='0.4.4';
+const APP_VERSION='0.4.5';
 const BACKUP_VERSION=2;
 const DB_NAME='2026GoalsDB';
 const DB_VERSION=4;
@@ -17,7 +17,7 @@ let DAILY={};
 let GOALS=[];
 let EVENT_TYPES={};
 let QUICK_TYPES=[];
-let calCursor=new Date(2026,new Date().getFullYear()===2026?new Date().getMonth():0,1);
+let calCursor=new Date(2026,new Date().getFullYear()===2026?new Date().getMonth():(new Date().getFullYear()>2026?11:0),1);
 let selectedDate='';
 let storyImage=null;
 let storyMode='square';
@@ -39,7 +39,16 @@ function clamp(v,a=0,b=100){return Math.max(a,Math.min(b,v));}
 function uuid(){return crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2);}
 function dayOfYear(d){const start=new Date(d.getFullYear(),0,0);return Math.floor((d-start)/86400000);}
 function daysInYear(y){return ((y%4===0&&y%100!==0)||y%400===0)?366:365;}
-function nowForYear(){const n=new Date();return n.getFullYear()===YEAR?n:new Date(YEAR,7,26,12);}
+// This app is a 2026-specific archive, not a 2027 journal. When the real
+// calendar moves past YEAR, use its final day for *reading* the 2026 totals.
+// Never silently route 2027 TODAY actions into a fabricated 2026 date.
+function isArchivedYear(){return new Date().getFullYear()>YEAR;}
+function nowForYear(){
+  const n=new Date();
+  if(n.getFullYear()>YEAR)return new Date(YEAR,11,31,12);
+  if(n.getFullYear()<YEAR)return new Date(YEAR,0,1,12);
+  return n;
+}
 function daysBetween(a,b){return Math.floor((b-a)/86400000);}
 function hasConfig(){return !!(state.config&&Array.isArray(state.config.goals)&&state.config.goals.length);}
 function applyConfig(){
@@ -452,7 +461,7 @@ function openHistoryList(goalId){
 }
 function focusGoalIds(){const preferred=[15,17,10,5];return preferred.map(goalById).filter(Boolean).filter(g=>!goalAchieved(g)).slice(0,3);}
 function recentQuickTypes(){const seen=[];state.events.slice().sort((a,b)=>(b.date+(b.createdAt||'')).localeCompare(a.date+(a.createdAt||''))).forEach(e=>{if(EVENT_TYPES[e.type]&&!seen.includes(e.type))seen.push(e.type);});for(const k of QUICK_TYPES)if(EVENT_TYPES[k]&&!seen.includes(k))seen.push(k);return seen.slice(0,6);}
-function renderCalendarMonthSummary(){const el=document.getElementById('calendarMonthSummary');if(!el)return;const mi=calCursor.getMonth(),now=nowForYear();const rows=Object.entries(DAILY).map(([key,x])=>({key,x,a:monthHabitAggregate(key,mi)}));const allLegacy=rows.length&&rows.every(r=>r.a.source==='legacy');const anyData=rows.some(r=>r.a.total>0);if(!anyData){el.innerHTML='';return;}let title,detail;if(allLegacy){title=`${mi+1}月は月次集計で記録済み`;detail='日別ログは復元せず、確定した合計値を正として保持しています。';}else if(mi===now.getMonth()){title=`${mi+1}月は日別ログから集計中`;detail='今日までに入力した日別記録をリアルタイム集計しています。';}else{title=`${mi+1}月は日別ログから集計`;detail='保存された日別記録から集計しています。';}el.innerHTML=`<div class="install-note"><div><b>${title}</b><br>${detail}</div></div><div class="legacy-month">${rows.map(({x,a})=>`<div class="legacy-box"><b>${x.emoji||'✓'} ${a.success}/${a.total}</b><small>${Math.round(a.rate)}%</small></div>`).join('')}</div>`;}
+function renderCalendarMonthSummary(){const el=document.getElementById('calendarMonthSummary');if(!el)return;const mi=calCursor.getMonth(),now=nowForYear();const rows=Object.entries(DAILY).map(([key,x])=>({key,x,a:monthHabitAggregate(key,mi)}));const allLegacy=rows.length&&rows.every(r=>r.a.source==='legacy');const anyData=rows.some(r=>r.a.total>0);if(!anyData){el.innerHTML='';return;}let title,detail;if(allLegacy){title=`${mi+1}月は月次集計で記録済み`;detail='日別ログは復元せず、確定した合計値を正として保持しています。';}else if(mi===now.getMonth()&&!isArchivedYear()){title=`${mi+1}月は日別ログから集計中`;detail='今日までに入力した日別記録をリアルタイム集計しています。';}else{title=`${mi+1}月は日別ログから集計`;detail='保存された日別記録から集計しています。';}el.innerHTML=`<div class="install-note"><div><b>${title}</b><br>${detail}</div></div><div class="legacy-month">${rows.map(({x,a})=>`<div class="legacy-box"><b>${x.emoji||'✓'} ${a.success}/${a.total}</b><small>${Math.round(a.rate)}%</small></div>`).join('')}</div>`;}
 function goalGroups(){const rows=GOALS.map(g=>({g,m:goalMetric(g)}));const done=rows.filter(x=>goalAchieved(x.g,x.m));const active=rows.filter(x=>!goalAchieved(x.g,x.m));const near=active.filter(x=>x.m.pct>=60).sort((a,b)=>b.m.pct-a.m.pct);const nearIds=new Set(near.map(x=>x.g.id));const steady=active.filter(x=>!nearIds.has(x.g.id));return {near,steady,done};}
 
 // ---------- Rendering ----------
@@ -468,14 +477,21 @@ function renderAll(){
 function renderHeader(){
   const d=nowForYear(),age=backupAgeDays();
   const backup=Number.isFinite(age)?`バックアップ ${age}日前`:'バックアップ未作成';
-  document.getElementById('headerSub').textContent=`${d.getMonth()+1}月${d.getDate()}日 · ${backup}`;
+  document.getElementById('headerSub').textContent=isArchivedYear()?`${YEAR}年の記録 · ${backup}`:`${d.getMonth()+1}月${d.getDate()}日 · ${backup}`;
 }
 function renderToday(){
   const today=isoLocal(nowForYear()),d=dateFromIso(today);
   selectedDate=selectedDate||today;
   document.getElementById('todayDateLabel').textContent=new Intl.DateTimeFormat('ja-JP',{year:'numeric',month:'long',day:'numeric',weekday:'long'}).format(d);
-  document.getElementById('todayGreeting').textContent='TODAY';
-  document.getElementById('yearDays').textContent=`今年 ${dayOfYear(d)} / ${daysInYear(YEAR)}日`;
+  const archived=isArchivedYear();
+  document.getElementById('todayGreeting').textContent=archived?`${YEAR} YEAR REVIEW`:'TODAY';
+  document.querySelector('#todayView .hero p').textContent=archived?`${YEAR}年の記録を振り返る画面です。新年の日次入力はこのアプリでは行いません。`:'毎日系だけチェック。イベントが何もない日も、そのまま記録できます。';
+  document.getElementById('yearDays').textContent=archived?`${YEAR}年 ${daysInYear(YEAR)} / ${daysInYear(YEAR)}日`:`今年 ${dayOfYear(d)} / ${daysInYear(YEAR)}日`;
+  const archiveNotice=document.getElementById('yearArchiveNotice');if(archiveNotice)archiveNotice.hidden=!archived;
+  const firstHead=document.querySelector('#todayView .section-head h2');if(firstHead)firstHead.textContent=archived?'12月31日の記録（閲覧専用）':'今日のチェック';
+  const heads=document.querySelectorAll('#todayView .section-head h2');if(heads[1])heads[1].textContent=archived?'年末最終週の記録':'今週あとどれくらい？';
+  if(heads[4])heads[4].textContent=archived?'12月31日のイベント':'今日のイベント';
+  const autosave=document.querySelector('#todayView .auto-save-note');if(autosave)autosave.textContent=archived?'年越し後はTODAYの操作を無効化しています。2026年の過去日修正はカレンダーから行えます。':'タップした瞬間に自動保存。あとからカレンダーで修正できます。';
   let yes=0;
   const entries=Object.entries(DAILY);
   document.getElementById('todayDaily').innerHTML=entries.map(([key,x])=>{
@@ -483,8 +499,9 @@ function renderToday(){
     if(st==='yes')yes++;
     return dailyRowHtml(today,key,x,st);
   }).join('');
-  document.getElementById('todayDone').textContent=`今日 ○ ${yes}/${entries.length}`;
-  document.querySelectorAll('#todayDaily .state-toggle').forEach(b=>b.onclick=()=>cycleDaily(today,b.dataset.key));
+  document.getElementById('todayDone').textContent=`${archived?'年末':'今日'} ○ ${yes}/${entries.length}`;
+  document.querySelectorAll('#todayDaily .state-toggle').forEach(b=>{b.disabled=archived;if(!archived)b.onclick=()=>cycleDaily(today,b.dataset.key);});
+  const addBtn=document.getElementById('todayAddBtn');if(addBtn){addBtn.disabled=archived;addBtn.title=archived?'2026年分の追記はカレンダーで日付を選択してください':'';}
   renderWeek();
   renderQuick();
   renderFocusGoals();
@@ -497,19 +514,24 @@ function renderWeek(){
 }
 function renderQuick(){const candidates=GOALS.map(g=>({g,m:goalMetric(g)})).filter(x=>!goalAchieved(x.g,x.m)&&!['habit','status','range'].includes(x.g.kind)).sort((a,b)=>b.m.pct-a.m.pct).slice(0,4);document.getElementById('quickProgress').innerHTML=candidates.map(({g,m})=>`<button class="progress-card near quick-goal" data-goal="${g.id}"><div class="progress-top"><b>${esc(g.shortTitle||g.title)}</b><span class="progress-icon">${EVENT_TYPES[g.eventType]?.emoji||'🎯'}</span></div><div class="progress-val">${esc(m.text)}</div><div class="progress-remain">${esc(remainingText(g,m))}</div></button>`).join('')||'<div class="card empty">今年の主目標はかなり進んでいます 🎉</div>';document.querySelectorAll('.quick-goal').forEach(b=>b.onclick=()=>openGoalSheet(+b.dataset.goal));}
 function renderFocusGoals(){const xs=focusGoalIds();document.getElementById('focusGoals').innerHTML=xs.map(g=>{const m=goalMetric(g);return `<button class="focus-card focus-goal" data-goal="${g.id}"><span>${EVENT_TYPES[g.eventType]?.emoji||'🎯'}</span><b>${esc(g.shortTitle||g.title)}</b><small>${esc(m.text)}</small></button>`;}).join('')||'<div class="card empty" style="grid-column:1/-1">いま強く動かしたい項目はなし</div>';document.querySelectorAll('.focus-goal').forEach(b=>b.onclick=()=>openGoalSheet(+b.dataset.goal));}
-function renderTodayEvents(){const today=isoLocal(nowForYear()),es=eventsOn(today);document.getElementById('todayEvents').innerHTML=es.length?es.map(eventRowHtml).join(''):`<div class="card empty">今日はまだイベント記録なし。<br>DAILYだけで終わってOK。</div>`;bindEventEdit('#todayEvents');}
+function renderTodayEvents(){const today=isoLocal(nowForYear()),es=eventsOn(today);document.getElementById('todayEvents').innerHTML=es.length?es.map(eventRowHtml).join(''):`<div class="card empty">${isArchivedYear()?'12月31日のイベント記録はありません。':'今日はまだイベント記録なし。<br>DAILYだけで終わってOK。'}</div>`;bindEventEdit('#todayEvents');}
 function eventRowHtml(e){const l=eventLabel(e);return `<div class="event-row"><div class="ei">${l.emoji}</div><div class="main"><b>${esc(e.title||e.name||l.label)}</b><small>${esc(l.detail)}${e.note?` · ${esc(e.note)}`:''}</small></div><button class="mini-btn edit-event" data-id="${esc(e.id)}">修正</button></div>`;}
 function bindEventEdit(scope){document.querySelectorAll(`${scope} .edit-event`).forEach(b=>b.onclick=()=>openEventForm(state.events.find(e=>e.id===b.dataset.id)?.type,undefined,b.dataset.id));}
 function renderCalendar(){
+  // Do not allow date navigation into 2027 within the 2026-only app.
+  if(calCursor.getFullYear()!==YEAR)calCursor=new Date(YEAR,calCursor.getFullYear()>YEAR?11:0,1);
   const y=calCursor.getFullYear(),m=calCursor.getMonth();document.getElementById('calTitle').textContent=`${y}年 ${m+1}月`;
+  document.getElementById('prevMonth').disabled=m===0;
+  document.getElementById('nextMonth').disabled=m===11;
+  document.getElementById('thisMonthBtn').textContent=isArchivedYear()?'12月へ':'今月';
   const first=new Date(y,m,1,12),start=new Date(y,m,1-first.getDay(),12),today=nowForYear();let html='';
   const dailyKeys=Object.keys(DAILY).slice(0,4);
   for(let i=0;i<42;i++){
     const d=new Date(start);d.setDate(start.getDate()+i);const iso=isoLocal(d),other=d.getMonth()!==m,st=state.daily[iso]||{},ev=eventsOn(iso).length,future=d>today;
     const dots=dailyKeys.map(k=>`<i class="dot ${st[k]==='yes'?'on':st[k]==='no'?'off':''}"></i>`).join('');
-    html+=`<button class="day ${other?'other':''} ${iso===isoLocal(today)?'today':''} ${iso===selectedDate?'selected':''} ${future?'future':''}" data-date="${iso}"><span class="day-num">${d.getDate()}</span><span class="dots">${dots}${ev?'<i class="dot event"></i>':''}</span>${state.lastTouched[iso]?'<span class="touchmark">記録</span>':''}</button>`;
+    html+=`<button class="day ${other?'other':''} ${iso===isoLocal(today)?'today':''} ${iso===selectedDate?'selected':''} ${future?'future':''}" data-date="${iso}" ${d.getFullYear()!==YEAR?'disabled':''}><span class="day-num">${d.getDate()}</span><span class="dots">${dots}${ev?'<i class="dot event"></i>':''}</span>${state.lastTouched[iso]?'<span class="touchmark">記録</span>':''}</button>`;
   }
-  document.getElementById('calendarGrid').innerHTML=html;document.querySelectorAll('#calendarGrid .day').forEach(b=>b.onclick=()=>{selectedDate=b.dataset.date;const d=dateFromIso(selectedDate);calCursor=new Date(d.getFullYear(),d.getMonth(),1);renderCalendar();openDateSheet(selectedDate);});renderCalendarMonthSummary();
+  document.getElementById('calendarGrid').innerHTML=html;document.querySelectorAll('#calendarGrid .day:not(:disabled)').forEach(b=>b.onclick=()=>{selectedDate=b.dataset.date;const d=dateFromIso(selectedDate);calCursor=new Date(d.getFullYear(),d.getMonth(),1);renderCalendar();openDateSheet(selectedDate);});renderCalendarMonthSummary();
 }
 function openDateSheet(date){
   const future=dateFromIso(date)>nowForYear(),mi=dateFromIso(date).getMonth();const daily=Object.entries(DAILY).map(([key,x])=>dailyRowHtml(date,key,x,dailyState(date,key))).join(''),es=eventsOn(date);
@@ -529,7 +551,7 @@ function openGoalSheet(id){
   const legacyDump=legacy&&!isListGoal(g)?`<div class="section-head"><div><h2>これまでのメモ</h2><p>旧メモから引き継いだ参考リスト。</p></div></div><div class="card small-text">${legacy.slice(0,80).map(x=>esc(x)).join('<br>')}</div>`:'';
   const html=`<div class="sheet-title"><div><h2>${String(id).padStart(2,'0')} ${esc(g.title)}</h2><span class="badge ${goalAchieved(g,m)?'good':''}">${esc(m.text)}</span></div><button class="sheet-close" data-close>×</button></div><div class="card"><div class="goal-detail">${esc(g.detail||'')}</div><div class="progress-val" style="font-size:30px">${goalAchieved(g,m)?'現状クリア ✓':`${Math.round(m.pct)}%`}</div><div class="bar"><i style="width:${Math.min(100,m.pct)}%"></i></div>${listBtn}</div>${main}${bonus}${g.eventType?'<button class="primary blue" id="goalAdd">＋ この目標のログを追加</button>':''}<div class="section-head"><div><h2>更新履歴</h2><p>PWAで追加したログ。</p></div></div><div id="goalEvents" class="event-list">${es.length?es.map(eventRowHtml).join(''):'<div class="card empty">新しいログはまだありません</div>'}</div>${legacyDump}`;
   openSheet(html);
-  if(document.getElementById('goalAdd'))document.getElementById('goalAdd').onclick=()=>openEventForm(g.eventType,isoLocal(nowForYear()));
+  if(document.getElementById('goalAdd'))document.getElementById('goalAdd').onclick=()=>isArchivedYear()?openPastDateCalendar():openEventForm(g.eventType,isoLocal(nowForYear()));
   if(document.getElementById('openGoalListBtn'))document.getElementById('openGoalListBtn').onclick=()=>openHistoryList(id);
   if(document.getElementById('addMainChallenge'))document.getElementById('addMainChallenge').onclick=()=>openChallengeForm(id,'main');
   document.getElementById('addBonusChallenge').onclick=()=>openChallengeForm(id,'bonus');
@@ -557,7 +579,7 @@ function openEventForm(type,date=isoLocal(nowForYear()),editId=null){
   if(t.fields==='health'||type==='health')fields=`<div class="field"><label>状態</label><select id="evStatus"><option value="good" ${!e||e?.status==='good'?'selected':''}>○ 健康 / 良好</option><option value="attention" ${e?.status==='attention'?'selected':''}>△ 要注意</option><option value="recovered" ${e?.status==='recovered'?'selected':''}>↗ 回復</option></select></div><div class="field"><label>ひとこと（任意）</label><input id="evTitle" value="${titleVal}" placeholder="例：人間ドック問題なし"></div>`;
   if(t.fields==='complete'){const actionLabel=type==='line_stamp'?'今回やったこと':type==='boardgame_make'?'今回進めたこと':'今回やったこと';const ph=type==='line_stamp'?'例：ラフ8個作成':type==='boardgame_make'?'例：ルール案を1ページ作成':'内容';fields=`<div class="field"><label>${actionLabel}</label><input id="evTitle" value="${titleVal}" placeholder="${ph}"></div><label class="check-row"><input id="evComplete" type="checkbox" ${e?.complete?'checked':''}><span>この記録で目標を達成にする</span></label>`;}
   const html=`<div class="sheet-title"><div><h2>${t.emoji||'＋'} ${editId?'記録を修正':esc(t.label||type)+'を追加'}</h2></div><button class="sheet-close" data-close>×</button></div><div class="card"><div class="field"><label>日付</label><input id="evDate" type="date" value="${date}" min="${YEAR}-01-01" max="${YEAR}-12-31"></div>${fields}<div class="field"><label>メモ（任意）</label><textarea id="evNote" placeholder="ひとこと">${noteVal}</textarea></div><div class="actions"><button class="secondary" id="saveEventBtn">${editId?'更新':'保存'}</button>${editId?'<button class="danger" id="deleteEventBtn">削除</button>':''}</div></div>`;openSheet(html);
-  document.getElementById('saveEventBtn').onclick=async()=>{const obj=e||{id:uuid(),type,goalId:t.goalId,createdAt:new Date().toISOString()};obj.date=document.getElementById('evDate').value;obj.note=document.getElementById('evNote').value.trim();if(document.getElementById('evTitle'))obj.title=document.getElementById('evTitle').value.trim();if(document.getElementById('evName'))obj.name=document.getElementById('evName').value.trim();if(document.getElementById('evGroup'))obj.group=document.getElementById('evGroup').value.trim();if(document.getElementById('evResult'))obj.result=document.getElementById('evResult').value;if(document.getElementById('evCounted'))obj.counted=document.getElementById('evCounted').checked;if(document.getElementById('evStatus'))obj.status=document.getElementById('evStatus').value;if(document.getElementById('evValue'))obj.value=+document.getElementById('evValue').value;if(document.getElementById('evProgress'))obj.progress=clamp(+document.getElementById('evProgress').value);if(document.getElementById('evComplete'))obj.complete=document.getElementById('evComplete').checked;if(!editId)state.events.push(obj);await saveState(editId?'更新しました':'追加しました');closeSheet();renderAll();};
+  document.getElementById('saveEventBtn').onclick=async()=>{const formDate=document.getElementById('evDate').value;if(formDate<`${YEAR}-01-01`||formDate>`${YEAR}-12-31`){toast(`${YEAR}年の日付を選んでください`);return;}const obj=e||{id:uuid(),type,goalId:t.goalId,createdAt:new Date().toISOString()};obj.date=formDate;obj.note=document.getElementById('evNote').value.trim();if(document.getElementById('evTitle'))obj.title=document.getElementById('evTitle').value.trim();if(document.getElementById('evName'))obj.name=document.getElementById('evName').value.trim();if(document.getElementById('evGroup'))obj.group=document.getElementById('evGroup').value.trim();if(document.getElementById('evResult'))obj.result=document.getElementById('evResult').value;if(document.getElementById('evCounted'))obj.counted=document.getElementById('evCounted').checked;if(document.getElementById('evStatus'))obj.status=document.getElementById('evStatus').value;if(document.getElementById('evValue'))obj.value=+document.getElementById('evValue').value;if(document.getElementById('evProgress'))obj.progress=clamp(+document.getElementById('evProgress').value);if(document.getElementById('evComplete'))obj.complete=document.getElementById('evComplete').checked;if(!editId)state.events.push(obj);await saveState(editId?'更新しました':'追加しました');closeSheet();renderAll();};
   if(editId)document.getElementById('deleteEventBtn').onclick=async()=>{if(confirm('この記録を削除しますか？')){state.events=state.events.filter(x=>x.id!==editId);await saveState('削除しました');closeSheet();renderAll();}};
 }
 function renderMonthly(){
@@ -575,6 +597,7 @@ function renderMonthly(){
   }
   const snapshotBtn=document.getElementById('snapshotBtn');if(snapshotBtn){snapshotBtn.disabled=cutoff>today||mi<baselineMonthIndex()&&!snap?.metrics;snapshotBtn.textContent=cutoff>today?'この月はまだ確定できません':` ${mi+1}月末の進捗を確定保存`;}
 
+  const published=document.getElementById('markPublishedBtn');if(published){published.disabled=isArchivedYear();published.title=isArchivedYear()?'2026年の進捗公表はすでに確定。過去の公表情報は履歴から確認してください。':'';}
   const preview=document.getElementById('outputTextPreview');if(preview)preview.value=monthlyText(mi);
   renderStory();renderBackupNotices();
 }
@@ -879,18 +902,21 @@ async function setupServiceWorker(){
   }catch(e){console.error('SW',e);}
 }
 
+// Explicitly choose a 2026 date before recording changes in archive mode.
+function openPastDateCalendar(){closeSheet();switchView('calendar');toast('過去日の修正・追記はカレンダーから日付を選んでください');}
+
 // ---------- Bindings ----------
 function bindUi(){
   document.querySelectorAll('.nav-btn[data-view]').forEach(b=>b.onclick=()=>switchView(b.dataset.view));document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>switchView(b.dataset.go));
-  document.getElementById('navAdd').onclick=()=>openAddChooser(isoLocal(nowForYear()));document.getElementById('todayAddBtn').onclick=()=>openAddChooser(isoLocal(nowForYear()));
+  document.getElementById('navAdd').onclick=()=>isArchivedYear()?openPastDateCalendar():openAddChooser(isoLocal(nowForYear()));document.getElementById('todayAddBtn').onclick=()=>isArchivedYear()?openPastDateCalendar():openAddChooser(isoLocal(nowForYear()));
   document.getElementById('settingsBtn').onclick=openSettings;document.getElementById('sheetBackdrop').onclick=e=>{if(e.target===document.getElementById('sheetBackdrop'))closeSheet();};
-  document.getElementById('prevMonth').onclick=()=>{calCursor=new Date(calCursor.getFullYear(),calCursor.getMonth()-1,1);renderCalendar();};document.getElementById('nextMonth').onclick=()=>{calCursor=new Date(calCursor.getFullYear(),calCursor.getMonth()+1,1);renderCalendar();};document.getElementById('thisMonthBtn').onclick=()=>{const n=nowForYear();calCursor=new Date(YEAR,n.getMonth(),1);selectedDate=isoLocal(n);renderCalendar();};
+  document.getElementById('prevMonth').onclick=()=>{if(calCursor.getMonth()===0)return;calCursor=new Date(YEAR,calCursor.getMonth()-1,1);renderCalendar();};document.getElementById('nextMonth').onclick=()=>{if(calCursor.getMonth()===11)return;calCursor=new Date(YEAR,calCursor.getMonth()+1,1);renderCalendar();};document.getElementById('thisMonthBtn').onclick=()=>{const n=nowForYear();calCursor=new Date(YEAR,n.getMonth(),1);selectedDate=isoLocal(n);renderCalendar();};
   document.getElementById('summaryMonth').onchange=renderMonthly;document.getElementById('summaryMonth').oninput=renderMonthly;document.getElementById('prevSummaryMonth').onclick=()=>{const s=document.getElementById('summaryMonth');s.value=Math.max(0,+s.value-1);renderMonthly();};document.getElementById('nextSummaryMonth').onclick=()=>{const s=document.getElementById('summaryMonth');s.value=Math.min(11,+s.value+1);renderMonthly();};
   document.getElementById('saveMemoBtn').onclick=async()=>{const mi=+document.getElementById('summaryMonth').value;state.monthMemos[mi]=document.getElementById('monthMemo').value;await saveState('月次メモを保存しました');renderMonthly();};
   document.getElementById('snapshotBtn').onclick=async()=>{const mi=+document.getElementById('summaryMonth').value;if(state.snapshots?.[snapshotKey(mi)]&&!confirm(`${mi+1}月末（${monthEndIso(mi)}）時点の記録だけで再計算・上書きしますか？\n10月以降など、選択月より後の実績は含めません。`))return;await captureSnapshot(mi);};
   document.getElementById('copyMonthlyBtn').onclick=async()=>{const text=monthlyText();try{await navigator.clipboard.writeText(text);toast('月次テキストをコピーしました');}catch(e){prompt('コピーしてください',text);}};
   document.getElementById('openTextBtn').onclick=()=>{const text=monthlyText();openSheet(`<div class="sheet-title"><div><h2>出力テキスト全文</h2><span class="badge">コピー可</span></div><button class="sheet-close" data-close>×</button></div><textarea class="output-preview" style="min-height:62vh" readonly>${esc(text)}</textarea><button class="primary blue" id="copyFullTextBtn">全文をコピー</button>`);document.getElementById('copyFullTextBtn').onclick=async()=>{try{await navigator.clipboard.writeText(text);toast('全文をコピーしました');}catch(e){prompt('コピーしてください',text);}};};
-  document.getElementById('markPublishedBtn').onclick=async()=>{const mi=+document.getElementById('summaryMonth').value,t=EVENT_TYPES.publish;if(!t)return;const title=`${mi+1}月まで進捗を公表`;const exists=state.events.some(e=>e.type==='publish'&&e.title===title);if(exists){toast('この月は公表済みです');return;}state.events.push({id:uuid(),type:'publish',goalId:t.goalId,date:isoLocal(nowForYear()),title,createdAt:new Date().toISOString()});await saveState(`${mi+1}月分を公表済みにしました`);renderAll();};
+  document.getElementById('markPublishedBtn').onclick=async()=>{if(isArchivedYear())return toast('2026年の公表実績は確定済みです');const mi=+document.getElementById('summaryMonth').value,t=EVENT_TYPES.publish;if(!t)return;const title=`${mi+1}月まで進捗を公表`;const exists=state.events.some(e=>e.type==='publish'&&e.title===title);if(exists){toast('この月は公表済みです');return;}state.events.push({id:uuid(),type:'publish',goalId:t.goalId,date:isoLocal(nowForYear()),title,createdAt:new Date().toISOString()});await saveState(`${mi+1}月分を公表済みにしました`);renderAll();};
   document.querySelectorAll('[data-story-mode]').forEach(b=>b.onclick=()=>{storyMode=b.dataset.storyMode;document.querySelectorAll('[data-story-mode]').forEach(x=>x.classList.toggle('active',x===b));const hint=document.getElementById('storyModeHint');if(hint)hint.textContent=storyMode==='square'?'正方形1080×1080。ストーリーの上側に貼って、下側にInstagramの横書きコメントを入れられます。':storyMode==='compact'?'背景透過。自分の写真に進捗カードを重ねるレイアウトです。':'縦長1080×1920。画像1枚として投稿するレイアウトです。';renderStory();});
   document.getElementById('refreshStoryBtn').onclick=renderStory;document.getElementById('storyPhoto').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{const img=new Image();img.onload=()=>{storyImage=img;renderStory();};img.src=r.result;};r.readAsDataURL(f);};
   document.getElementById('downloadStoryBtn').onclick=()=>exportStory('save');
